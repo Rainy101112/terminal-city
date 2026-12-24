@@ -12,6 +12,7 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "content.h"
 #include "game.h"
 #include "save.h"
 
@@ -415,8 +416,11 @@ static void draw_game(const game_t *game, const ui_state_t *state) {
             snprintf(selected_reason, sizeof(selected_reason), "%s", reason);
         }
 
+        const content_action_text_t *text = content_action(actions[i].text_id);
+        const char *action_name = text != NULL ? text->name : actions[i].text_id;
         char label[256];
-        snprintf(label, sizeof(label), "%s%s", actions[i].name,
+        snprintf(label, sizeof(label), "%s%s",
+                 action_name != NULL ? action_name : "",
                  available ? "" : "  [不可用]");
         attr_t attr;
         if (is_selected) {
@@ -448,7 +452,10 @@ static void draw_game(const game_t *game, const ui_state_t *state) {
         snprintf(hint, sizeof(hint), "不可用：%s", selected_reason);
         hint_attr = danger_attr();
     } else if (action_count > 0) {
-        snprintf(hint, sizeof(hint), "提示：%s", actions[selected].hint);
+        const content_action_text_t *text = content_action(actions[selected].text_id);
+        const char *action_hint = text != NULL ? text->hint : "";
+        snprintf(hint, sizeof(hint), "提示：%s",
+                 action_hint != NULL ? action_hint : "");
     }
     draw_text(hint_row, 1, width - 2, hint, hint_attr);
 

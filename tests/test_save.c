@@ -14,6 +14,8 @@
 #define TEST_CLEAR_ENV(name) unsetenv((name))
 #endif
 
+#include "content.h"
+#include "content_generated.h"
 #include "game.h"
 #include "save.h"
 
@@ -163,7 +165,11 @@ static void test_legacy_save_without_story(void) {
     CHECK(loaded.player.money == 200);
     CHECK(loaded.message_count == 1);
     CHECK(strcmp(loaded.messages[0], "旧存档里的消息") == 0);
-    CHECK(loaded.story[0] != '\0');
+    const char *fallback = content_text(CONTENT_KEY_STORY_LEGACY_SAVE);
+    CHECK(fallback != NULL);
+    if (fallback != NULL) {
+        CHECK(strcmp(loaded.story, fallback) == 0);
+    }
     CHECK(!loaded.game_over);
     remove(path);
 }

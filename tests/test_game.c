@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "content.h"
+#include "content_generated.h"
 #include "game.h"
 
 static int failures = 0;
@@ -14,15 +16,19 @@ static int failures = 0;
         }                                                                    \
     } while (0)
 
-static const action_t *find_action(const game_t *game, const char *needle) {
+static const action_t *find_action(const game_t *game, const char *text_id) {
     int count = 0;
     const action_t *actions = game_actions(game, &count);
     for (int i = 0; i < count; i++) {
-        if (strstr(actions[i].name, needle) != NULL) {
+        if (strcmp(actions[i].text_id, text_id) == 0) {
             return &actions[i];
         }
     }
     return NULL;
+}
+
+static const content_action_text_t *action_text(const action_t *action) {
+    return action != NULL ? content_action(action->text_id) : NULL;
 }
 
 static const char *last_message(const game_t *game) {
@@ -46,12 +52,20 @@ static void test_initial_state(void) {
     CHECK(game.player.money == 100);
     CHECK(!game.game_over);
     CHECK(game.message_count > 0);
-    CHECK(game.story[0] != '\0');
+    const char *initial_story = content_text(CONTENT_KEY_STORY_INITIAL);
+    CHECK(initial_story != NULL);
+    if (initial_story != NULL) {
+        CHECK(strcmp(game.story, initial_story) == 0);
+    }
 
     int count = 0;
     CHECK(game_actions(&game, &count) != NULL);
     CHECK(count == 3);
-    CHECK(strcmp(game_location_name(LOCATION_PARK), "公园") == 0);
+    const char *park_name = content_location_name(CONTENT_KEY_LOCATION_PARK);
+    CHECK(park_name != NULL);
+    if (park_name != NULL) {
+        CHECK(strcmp(game_location_name(LOCATION_PARK), park_name) == 0);
+    }
 }
 
 static void test_locations_have_actions(void) {
@@ -61,12 +75,13 @@ static void test_locations_have_actions(void) {
     const struct {
         location_t location;
         int expected;
+        const char *content_id;
     } cases[] = {
-        {LOCATION_HOME, 3},
-        {LOCATION_STREET, 5},
-        {LOCATION_WORK, 3},
-        {LOCATION_RESTAURANT, 3},
-        {LOCATION_PARK, 3},
+        {LOCATION_HOME, 3, CONTENT_KEY_LOCATION_HOME},
+        {LOCATION_STREET, 5, CONTENT_KEY_LOCATION_STREET},
+        {LOCATION_WORK, 3, CONTENT_KEY_LOCATION_WORK},
+        {LOCATION_RESTAURANT, 3, CONTENT_KEY_LOCATION_RESTAURANT},
+        {LOCATION_PARK, 3, CONTENT_KEY_LOCATION_PARK},
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -75,13 +90,27 @@ static void test_locations_have_actions(void) {
         const action_t *actions = game_actions(&game, &count);
         CHECK(actions != NULL);
         CHECK(count == cases[i].expected);
-        CHECK(strcmp(game_location_name(cases[i].location), "未知") != 0);
+        const char *expected_name = content_location_name(cases[i].content_id);
+        CHECK(expected_name != NULL);
+        if (expected_name != NULL) {
+            CHECK(strcmp(game_location_name(cases[i].location), expected_name) == 0);
+        }
         for (int j = 0; j < count; j++) {
-            CHECK(actions[j].story != NULL);
-            if (actions[j].story != NULL) {
-                CHECK(actions[j].story[0] != '\0');
+            const content_action_text_t *text = action_text(&actions[j]);
+            CHECK(text != NULL);
+            if (text != NULL) {
+                CHECK(text->name != NULL && text->name[0] != '\0');
+                CHECK(text->short_name != NULL && text->short_name[0] != '\0');
+                CHECK(text->hint != NULL && text->hint[0] != '\0');
+                CHECK(text->story != NULL && text->story[0] != '\0');
             }
         }
+    }
+
+    const char *unknown = content_text(CONTENT_KEY_LABEL_UNKNOWN_LOCATION);
+    CHECK(unknown != NULL);
+    if (unknown != NULL) {
+        CHECK(strcmp(game_location_name((location_t)LOCATION_COUNT), unknown) == 0);
     }
 }
 
@@ -89,15 +118,16 @@ static void test_day_flow(void) {
     game_t game;
     game_init(&game);
 
-    const action_t *nap = find_action(&game, "小睡");
+    const action_t *nap = find_action(&game, CONTENT_KEY_ACTION_HOME_NAP);
     CHECK(nap != NULL);
     if (nap == NULL) {
         return;
     }
     game_perform_action(&game, nap);
-    CHECK(nap->story != NULL);
-    if (nap->story != NULL) {
-        CHECK(strcmp(game.story, nap->story) == 0);
+    const content_action_text_t *nap_text = action_text(nap);
+    CHECK(nap_text != NULL);
+    if (nap_text != NULL) {
+        CHECK(strcmp(game.story, nap_text->story) == 0);
     }
     CHECK(game.minute == 9 * 60);
     CHECK(game.player.health == 100);
@@ -106,7 +136,7 @@ static void test_day_flow(void) {
     CHECK(game.player.fatigue == 95);
     CHECK(game.player.money == 100);
 
-    const action_t *out = find_action(&game, "出门");
+    const action_t *out = find_action(&game, CONTENT_KEY_ACTION_HOME_OUT);
     CHECK(out != NULL);
     if (out == NULL) {
         return;
@@ -118,7 +148,7 @@ static void test_day_flow(void) {
     CHECK(game.player.hunger == 76);
     CHECK(game.player.fatigue == 93);
 
-    const action_t *to_work = find_action(&game, "前往工厂");
+    const action_t *to_work = find_action(&game, CONTENT_KEY_ACTION_STREET_TO_WORK);
     CHECK(to_work != NULL);
     if (to_work == NULL) {
         return;
@@ -129,7 +159,7 @@ static void test_day_flow(void) {
     CHECK(game.player.hunger == 75);
     CHECK(game.player.fatigue == 91);
 
-    const action_t *work = find_action(&game, "上白班");
+    const action_t *work = find_action(&game, CONTENT_KEY_ACTION_WORK_DAY_SHIFT);
     CHECK(work != NULL);
     if (work == NULL) {
         return;
@@ -137,9 +167,10 @@ static void test_day_flow(void) {
     char reason[128] = "";
     CHECK(game_action_available(&game, work, reason, sizeof(reason)));
     game_perform_action(&game, work);
-    CHECK(work->story != NULL);
-    if (work->story != NULL) {
-        CHECK(strcmp(game.story, work->story) == 0);
+    const content_action_text_t *work_text = action_text(work);
+    CHECK(work_text != NULL);
+    if (work_text != NULL) {
+        CHECK(strcmp(game.story, work_text->story) == 0);
     }
     CHECK(game.minute == 13 * 60 + 30);
     CHECK(game.player.health == 100);
@@ -147,7 +178,9 @@ static void test_day_flow(void) {
     CHECK(game.player.hunger == 55);
     CHECK(game.player.fatigue == 61);
     CHECK(game.player.money == 220);
-    CHECK(strstr(last_message(&game), "上白班") != NULL);
+    if (work_text != NULL) {
+        CHECK(strstr(last_message(&game), work_text->short_name) != NULL);
+    }
 }
 
 static void test_work_windows(void) {
@@ -155,8 +188,8 @@ static void test_work_windows(void) {
     game_init(&game);
     game.location = LOCATION_WORK;
 
-    const action_t *work = find_action(&game, "上白班");
-    const action_t *overtime = find_action(&game, "加班");
+    const action_t *work = find_action(&game, CONTENT_KEY_ACTION_WORK_DAY_SHIFT);
+    const action_t *overtime = find_action(&game, CONTENT_KEY_ACTION_WORK_OVERTIME);
     CHECK(work != NULL);
     CHECK(overtime != NULL);
     if (work == NULL || overtime == NULL) {
@@ -166,7 +199,11 @@ static void test_work_windows(void) {
     char reason[128] = "";
     game.minute = 14 * 60 + 1;
     CHECK(!game_action_available(&game, work, reason, sizeof(reason)));
-    CHECK(strstr(reason, "白班") != NULL);
+    const char *work_reason = content_text(CONTENT_KEY_REASON_WORK_WINDOW);
+    CHECK(work_reason != NULL);
+    if (work_reason != NULL) {
+        CHECK(strcmp(reason, work_reason) == 0);
+    }
     char story_before[GAME_STORY_MAX];
     snprintf(story_before, sizeof(story_before), "%s", game.story);
     game_perform_action(&game, work); // 不可用时调用应当无副作用。
@@ -187,7 +224,11 @@ static void test_work_windows(void) {
     CHECK(game_action_available(&game, overtime, reason, sizeof(reason)));
     game.minute = 20 * 60 + 1;
     CHECK(!game_action_available(&game, overtime, reason, sizeof(reason)));
-    CHECK(strstr(reason, "加班") != NULL);
+    const char *overtime_reason = content_text(CONTENT_KEY_REASON_OVERTIME_WINDOW);
+    CHECK(overtime_reason != NULL);
+    if (overtime_reason != NULL) {
+        CHECK(strcmp(reason, overtime_reason) == 0);
+    }
     game.minute = 17 * 60 + 59;
     CHECK(!game_action_available(&game, overtime, reason, sizeof(reason)));
 }
@@ -199,8 +240,8 @@ static void test_food(void) {
     game.minute = 12 * 60;
     game.player.hunger = 40;
 
-    const action_t *meal = find_action(&game, "吃顿正餐");
-    const action_t *snack = find_action(&game, "吃份简餐");
+    const action_t *meal = find_action(&game, CONTENT_KEY_ACTION_RESTAURANT_MEAL);
+    const action_t *snack = find_action(&game, CONTENT_KEY_ACTION_RESTAURANT_SNACK);
     CHECK(meal != NULL);
     CHECK(snack != NULL);
     if (meal == NULL || snack == NULL) {
@@ -218,12 +259,22 @@ static void test_food(void) {
 
     game.player.hunger = 100;
     CHECK(!game_action_available(&game, meal, reason, sizeof(reason)));
-    CHECK(strstr(reason, "不饿") != NULL);
+    const char *not_hungry = content_text(CONTENT_KEY_REASON_NOT_HUNGRY);
+    CHECK(not_hungry != NULL);
+    if (not_hungry != NULL) {
+        CHECK(strcmp(reason, not_hungry) == 0);
+    }
 
     game.player.money = 5;
     game.player.hunger = 10;
     CHECK(!game_action_available(&game, meal, reason, sizeof(reason)));
-    CHECK(strstr(reason, "钱不够") != NULL);
+    char cost_text[16];
+    char expected_reason[GAME_MESSAGE_MAX];
+    snprintf(cost_text, sizeof(cost_text), "%d", meal->cost);
+    CHECK(content_format(expected_reason, sizeof(expected_reason),
+                         CONTENT_KEY_REASON_NOT_ENOUGH_MONEY, 1,
+                         "cost", cost_text));
+    CHECK(strcmp(reason, expected_reason) == 0);
     CHECK(!game_action_available(&game, snack, reason, sizeof(reason)));
 }
 
@@ -237,7 +288,7 @@ static void test_faint(void) {
     game.player.hunger = 60;
     game.player.fatigue = 0;
 
-    const action_t *work = find_action(&game, "上白班");
+    const action_t *work = find_action(&game, CONTENT_KEY_ACTION_WORK_DAY_SHIFT);
     CHECK(work != NULL);
     if (work == NULL) {
         return;
@@ -254,8 +305,21 @@ static void test_faint(void) {
     CHECK(game.player.fatigue == 30);
     CHECK(game.player.money == money);
     CHECK(!game.game_over);
-    CHECK(strstr(last_message(&game), "昏") != NULL);
-    CHECK(strstr(game.story, "眼前一黑") != NULL);
+    const char *faint_story = content_text(CONTENT_KEY_STORY_FAINT);
+    CHECK(faint_story != NULL);
+    if (faint_story != NULL) {
+        CHECK(strcmp(game.story, faint_story) == 0);
+    }
+    char day_text[16];
+    char time_text[16];
+    char expected_message[GAME_MESSAGE_MAX];
+    snprintf(day_text, sizeof(day_text), "%d", game.day);
+    snprintf(time_text, sizeof(time_text), "%02d:%02d",
+             game.minute / 60, game.minute % 60);
+    CHECK(content_format(expected_message, sizeof(expected_message),
+                         CONTENT_KEY_MESSAGE_FAINT, 2,
+                         "day", day_text, "time", time_text));
+    CHECK(strcmp(last_message(&game), expected_message) == 0);
 }
 
 static void test_hunger_and_death(void) {
@@ -263,7 +327,7 @@ static void test_hunger_and_death(void) {
     game_init(&game);
     game.player.hunger = 0;
 
-    const action_t *nap = find_action(&game, "小睡");
+    const action_t *nap = find_action(&game, CONTENT_KEY_ACTION_HOME_NAP);
     CHECK(nap != NULL);
     if (nap == NULL) {
         return;
@@ -278,7 +342,11 @@ static void test_hunger_and_death(void) {
     game_perform_action(&game, nap);
     CHECK(game.player.health == 0);
     CHECK(game.game_over);
-    CHECK(strstr(last_message(&game), "倒下") != NULL);
+    const char *death_message = content_text(CONTENT_KEY_MESSAGE_DEATH);
+    CHECK(death_message != NULL);
+    if (death_message != NULL) {
+        CHECK(strcmp(last_message(&game), death_message) == 0);
+    }
 }
 
 static void test_mood_penalties(void) {
@@ -291,7 +359,7 @@ static void test_mood_penalties(void) {
     game.player.hunger = 50;
     game.player.fatigue = 80;
 
-    const action_t *stroll = find_action(&game, "散步");
+    const action_t *stroll = find_action(&game, CONTENT_KEY_ACTION_PARK_STROLL);
     CHECK(stroll != NULL);
     if (stroll == NULL) {
         return;
@@ -309,7 +377,7 @@ static void test_mood_penalties(void) {
     work_game.player.mood = 0;
     work_game.player.fatigue = 80;
 
-    const action_t *work = find_action(&work_game, "上白班");
+    const action_t *work = find_action(&work_game, CONTENT_KEY_ACTION_WORK_DAY_SHIFT);
     CHECK(work != NULL);
     if (work == NULL) {
         return;
@@ -328,7 +396,7 @@ static void test_overtime(void) {
     game.minute = 18 * 60;
     game.player.health = 80;
 
-    const action_t *overtime = find_action(&game, "加班");
+    const action_t *overtime = find_action(&game, CONTENT_KEY_ACTION_WORK_OVERTIME);
     CHECK(overtime != NULL);
     if (overtime == NULL) {
         return;
@@ -352,7 +420,7 @@ static void test_low_fatigue_wage(void) {
     game.player.mood = 80;
     game.player.fatigue = 20;
 
-    const action_t *work = find_action(&game, "上白班");
+    const action_t *work = find_action(&game, CONTENT_KEY_ACTION_WORK_DAY_SHIFT);
     CHECK(work != NULL);
     if (work == NULL) {
         return;
@@ -370,7 +438,7 @@ static void test_low_fatigue_wage(void) {
     both.player.mood = 0;
     both.player.fatigue = 20;
 
-    const action_t *work2 = find_action(&both, "上白班");
+    const action_t *work2 = find_action(&both, CONTENT_KEY_ACTION_WORK_DAY_SHIFT);
     CHECK(work2 != NULL);
     if (work2 == NULL) {
         return;
@@ -389,7 +457,7 @@ static void test_sleep(void) {
     game.player.hunger = 50;
     game.player.fatigue = 20;
 
-    const action_t *sleep = find_action(&game, "睡觉");
+    const action_t *sleep = find_action(&game, CONTENT_KEY_ACTION_HOME_SLEEP);
     CHECK(sleep != NULL);
     if (sleep == NULL) {
         return;
@@ -403,7 +471,11 @@ static void test_sleep(void) {
     CHECK(game.player.mood == 55);
     CHECK(game.player.hunger == 18);
     CHECK(game.player.fatigue == 100);
-    CHECK(strstr(last_message(&game), "8 小时") != NULL);
+    const content_action_text_t *sleep_text = action_text(sleep);
+    CHECK(sleep_text != NULL);
+    if (sleep_text != NULL) {
+        CHECK(strcmp(game.story, sleep_text->story) == 0);
+    }
 
     game_t short_sleep;
     game_init(&short_sleep);
@@ -413,7 +485,7 @@ static void test_sleep(void) {
     short_sleep.player.hunger = 50;
     short_sleep.player.fatigue = 20;
 
-    const action_t *sleep2 = find_action(&short_sleep, "睡觉");
+    const action_t *sleep2 = find_action(&short_sleep, CONTENT_KEY_ACTION_HOME_SLEEP);
     CHECK(sleep2 != NULL);
     if (sleep2 == NULL) {
         return;
@@ -428,7 +500,11 @@ static void test_sleep(void) {
 
     game.minute = 7 * 60;
     CHECK(!game_action_available(&game, sleep, reason, sizeof(reason)));
-    CHECK(strstr(reason, "20:00") != NULL);
+    const char *sleep_reason = content_text(CONTENT_KEY_REASON_SLEEP_WINDOW);
+    CHECK(sleep_reason != NULL);
+    if (sleep_reason != NULL) {
+        CHECK(strcmp(reason, sleep_reason) == 0);
+    }
     game.minute = 20 * 60;
     CHECK(game_action_available(&game, sleep, reason, sizeof(reason)));
     game.minute = 6 * 60 + 59;
@@ -444,7 +520,7 @@ static void test_faint_crosses_midnight(void) {
     game.player.hunger = 5;
     game.player.fatigue = 0;
 
-    const action_t *out = find_action(&game, "出门");
+    const action_t *out = find_action(&game, CONTENT_KEY_ACTION_HOME_OUT);
     CHECK(out != NULL);
     if (out == NULL) {
         return;
@@ -468,7 +544,7 @@ static void test_message_log_is_bounded(void) {
     game_init(&game);
 
     for (int i = 0; i < 10; i++) {
-        const action_t *nap = find_action(&game, "小睡");
+        const action_t *nap = find_action(&game, CONTENT_KEY_ACTION_HOME_NAP);
         CHECK(nap != NULL);
         if (nap == NULL) {
             return;
@@ -476,7 +552,13 @@ static void test_message_log_is_bounded(void) {
         game_perform_action(&game, nap);
     }
     CHECK(game.message_count == GAME_MESSAGE_LOG);
-    CHECK(strstr(last_message(&game), "小睡片刻") != NULL);
+    const action_t *nap = find_action(&game, CONTENT_KEY_ACTION_HOME_NAP);
+    CHECK(nap != NULL);
+    const content_action_text_t *nap_text = action_text(nap);
+    CHECK(nap_text != NULL);
+    if (nap_text != NULL) {
+        CHECK(strstr(last_message(&game), nap_text->short_name) != NULL);
+    }
     CHECK(game.player.hunger == 50);
     CHECK(!game.game_over);
 }

@@ -1,5 +1,8 @@
 #include "save.h"
 
+#include "content.h"
+#include "content_generated.h"
+
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
@@ -20,11 +23,6 @@
 #define SAVE_VERSION 1
 #define SAVE_MAGIC "TERMINAL_CITY_SAVE"
 #define SAVE_LINE_MAX 4096
-
-// 旧版本存档没有 story 字段时使用的回退剧情。
-static const char *const SAVE_FALLBACK_STORY =
-    "你回到了终端之城。街道上依旧车水马龙，霓虹灯在潮湿的空气里闪烁。"
-    "过去的事情像一段模糊的梦，你深吸一口气，继续向前走去。";
 
 static void save_set_error(char *error, size_t error_size, const char *format, ...) {
     if (error == NULL || error_size == 0) {
@@ -573,7 +571,9 @@ static bool save_parse_file(FILE *file, game_t *loaded, char *error, size_t erro
         return false;
     }
     if (loaded->story[0] == '\0') {
-        snprintf(loaded->story, sizeof(loaded->story), "%s", SAVE_FALLBACK_STORY);
+        const char *fallback = content_text(CONTENT_KEY_STORY_LEGACY_SAVE);
+        snprintf(loaded->story, sizeof(loaded->story), "%s",
+                 fallback != NULL ? fallback : "");
     }
     loaded->game_over = false;
     return true;

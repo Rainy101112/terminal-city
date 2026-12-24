@@ -17,6 +17,7 @@ Terminal City 是一款文字类游戏，需要玩家扮演未来城市的一名
 
 - C11 + CMake 构建，界面使用宽字符版 curses（ncursesw / PDCursesW），**暂未引入 SDL**。
 - 规则核心（`tc_core`）与 curses 界面分离，方便以后复用同一套规则接入 SDL。
+- 玩家可见文案集中在 [data/content.json](data/content.json)，构建时由 Python 生成脚本校验并内嵌为 C 数据，不需要在运行时读取 JSON。
 - 五个地点、行动耗时、昼夜推进、打工、吃饭、休息与睡眠。
 - 健康、心情、饥饿、疲劳四项数值的惩罚与死亡/昏迷机制。
 - 中间区域左右分栏：左侧“最近发生”，右侧显示与最近行动对应的剧情文本；每个行动、开场和昏迷都有独立剧情。
@@ -57,12 +58,24 @@ Terminal City 是一款文字类游戏，需要玩家扮演未来城市的一名
 - 右侧剧情与左侧最新一条记录对应。例如完成“和路人闲聊”后，左侧记录数值变化，右侧讲述你在长椅上听路人抱怨工作的情景。
 - 底部：当前地点的行动菜单、选中行动的提示、存档/读档通知与按键说明。
 
+### 内容文案
+
+`data/content.json` 是游戏内容文案的唯一来源，包含地点名、所有行动的名称/简称/提示/剧情、开场与昏迷剧情、旧存档回退剧情，以及结果消息、不可用原因和属性标签。`game.c` 中只保留规则逻辑和按稳定 ID 查询文案的代码。
+
+- 地点和行动使用稳定 ID（例如 `home.sleep`）；行动字段包括 `name`、`short_name`、`hint`、`story`，其中 `short_name` 可省略（默认同 `name`），用于“最近发生”里的简短结果。
+- 带动态数值的消息使用命名占位符，例如 `{cost}`、`{day}`、`{time}`，由 `content_format` 在运行时替换，不使用 `printf` 的 `%s`/`%d`。
+- 内容文件必须是合法的 UTF-8 JSON（不支持注释）。构建时 CMake 会调用 `tools/gen_content.py`，校验 JSON 结构、必填字段、重复键、未知字段、文本长度和占位符格式，并生成 `build/generated/content_generated.c` 与 `content_generated.h`。校验失败会直接中止构建。
+- 修改文案后重新执行 `cmake --build build` 即可。不要直接修改 `build/generated/` 中的文件。
+- 新增或改动行动时，需要同时维护 `data/content.json` 中的文案和 `game.c` 中的机制，并在行动表中使用生成的 `CONTENT_KEY_ACTION_*` 宏关联两者。
+- 当前只迁移了 `game.c` 的玩家可见文案和 `save.c` 的旧存档回退剧情。界面框架文字（菜单、通知、窗口提示等）和错误信息仍在 `ui.c`、`save.c`、`main.c` 中；行动的时间、数值、时段窗口等机制仍在 `game.c` 中。
+
 ## 构建与运行
 
 依赖：
 
 - C11 编译器（GCC / Clang 已验证；Windows 下的 MSVC 构建尚未验证）
 - CMake ≥ 3.16
+- Python 3（构建时运行 `tools/gen_content.py`，只使用标准库）
 - 宽字符版 curses：Linux 上通常是 ncursesw（Debian/Ubuntu 的 `libncurses-dev`、Fedora 的 `ncurses-devel`、Arch 的 `ncurses`），macOS 自带 ncurses 开发环境
 
 ```sh
@@ -72,6 +85,8 @@ cmake --build build
 ```
 
 构建产物在 `build/` 下，可执行文件名为 `terminal-city`。
+
+`data/content.json` 或生成脚本发生变化时，下一次构建会自动重新生成内容数据表。
 
 ```sh
 ./build/terminal-city --help
@@ -114,27 +129,34 @@ cmake --build build
 
 ```text
 CMakeLists.txt
+data/
+  content.json    地点、行动、剧情、消息、原因等文案源文件
+tools/
+  gen_content.py  文案校验与 C 数据生成脚本
 include/
+  content.h    文案查询、格式化与行动文案接口
   game.h       游戏状态、行动表、剧情字段与规则接口
   player.h     玩家数值结构、增减与死亡判断
   save.h       存档路径、保存与读取接口
   ui.h         界面入口
 src/
-  game.c       行动数据与剧情文本、行动可用性、时间推进、结算与消息
+  content.c    文案查询与命名占位符格式化
+  game.c       行动机制、行动可用性、时间推进、结算与消息
   player.c     玩家初始化、数值裁剪与增减
   save.c       存档路径解析、文本读写、校验与原子替换
   ui.c         ncurses 绘制、左右分栏、方向键菜单、标题/结算界面
   main.c       参数解析、终端环境检查
 tests/
-  test_game.c  不依赖 curses 的规则与剧情更新测试
-  test_save.c  存档往返、旧存档剧情兼容、损坏文件与路径处理测试
+  test_game.c     不依赖 curses 的规则与剧情更新测试
+  test_save.c     存档往返、旧存档剧情兼容、损坏文件与路径处理测试
+  test_content.c  文案完整性、查询与占位符格式化测试
 ```
 
-`tc_core` 是一个静态库，包含 `player.c`、`game.c` 与 `save.c`；`terminal-city` 可执行文件链接 `tc_core` 与 curses。以后接入 SDL 时，可以直接复用 `tc_core`，只替换 `ui.c`。
+`tc_core` 是一个静态库，包含 `player.c`、`game.c`、`save.c`、`content.c` 以及生成的 `content_generated.c`；`terminal-city` 可执行文件链接 `tc_core` 与 curses。以后接入 SDL 时，可以直接复用 `tc_core`，只替换 `ui.c`。
 
 ## 测试
 
-规则测试和存档测试都不依赖 curses，可以单独运行：
+规则、存档和内容测试都不依赖 curses，可以单独运行：
 
 ```sh
 cd build
@@ -146,15 +168,18 @@ ctest --output-on-failure
 ```sh
 ./build/terminal_city_tests
 ./build/terminal_city_save_tests
+./build/terminal_city_content_tests
 ```
 
-构建测试可以通过 `-DBUILD_TESTING=OFF` 关闭。规则测试覆盖初始状态、地点行动表、时间推进、打工时段窗口、收入折扣、加班、吃饭、昏迷（包括跨午夜）、饥饿惩罚、死亡、睡眠效果、消息日志上限和剧情更新；存档测试覆盖保存/读取往返、覆盖保存、剧情与消息转义、旧存档缺少剧情时的兼容读取、缺失文件、损坏文件、版本不兼容、字段不完整、数值越界、死亡角色拒绝保存、环境变量与默认路径、嵌套目录创建，以及读取失败不修改当前状态。
+构建测试可以通过 `-DBUILD_TESTING=OFF` 关闭。规则测试覆盖初始状态、地点行动表、时间推进、打工时段窗口、收入折扣、加班、吃饭、昏迷（包括跨午夜）、饥饿惩罚、死亡、睡眠效果、消息日志上限和剧情更新；存档测试覆盖保存/读取往返、覆盖保存、剧情与消息转义、旧存档缺少剧情时的兼容读取、缺失文件、损坏文件、版本不兼容、字段不完整、数值越界、死亡角色拒绝保存、环境变量与默认路径、嵌套目录创建，以及读取失败不修改当前状态；内容测试覆盖行动/地点/文本表查找、缺失键、占位符替换、缺少参数和缓冲区不足。
 
 ## 后续可以继续做
 
 - 多存档槽位、自动存档与存档管理界面
 - 更多地点、工作、随机事件和可交互 NPC
 - 更丰富的行动剧情、随机事件叙事与重复行动的文本变体
+- 把行动机制、数值平衡也迁入数据文件，并用生成器同时生成行动表
+- 把界面框架文案、错误信息和统计标签也纳入内容系统，为本地化做准备
 - 经济平衡：房租、每日开销、长期目标
 - 更丰富的心情/疲劳负面效果与恢复手段
 - 复用 `tc_core` 接入 SDL 图形前端

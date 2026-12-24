@@ -32,9 +32,7 @@ typedef enum action_window {
 } window_t;
 
 typedef struct action {
-    const char *name;
-    const char *hint;
-    const char *story;  // 行动完成后显示在剧情栏中的叙事文本。
+    const char *text_id;  // 对应 data/content.json 中的行动 ID。
     int minutes;
     int health_delta;
     int mood_delta;
